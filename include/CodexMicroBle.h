@@ -44,12 +44,14 @@ class CodexMicroBle {
  public:
   static constexpr uint16_t kVendorId = 0x303A;
   static constexpr uint16_t kProductId = 0x8360;
+  static constexpr uint8_t kKeyboardReportId = 1;
   static constexpr uint8_t kReportId = 6;
 
   void begin();
   void poll();
   void setBattery(uint8_t percentage, bool charging);
   void sendKey(const char* key, uint8_t action, int8_t agent = -1);
+  void sendVoiceChatHotkey(bool pressed);
   void sendJoystick(float angle, float distance);
   bool connected();
   CodexMicroState snapshot();
@@ -113,6 +115,7 @@ class CodexMicroBle {
   BLEServer* server_ = nullptr;
   BLEService* hidService_ = nullptr;
   BLECharacteristic* input_ = nullptr;
+  BLECharacteristic* keyboardInput_ = nullptr;
   BLECharacteristic* battery_ = nullptr;
   SemaphoreHandle_t stateMutex_ = nullptr;
   QueueHandle_t outputQueue_ = nullptr;

@@ -84,8 +84,8 @@ autonomously, but follow these safety rules:
    through macOS Bluetooth pairing.
 7. Help me grant ChatGPT Input Monitoring and configure ChatGPT Desktop: turn
    on Use separate microphone keys, set the left Mic switch to Push to talk,
-   the right Mic switch to Voice Chat, center = Send, and let me choose the four
-   swipe actions.
+   set Settings > Voice > Voice chat hotkey to Control-Option-Command-V,
+   set center = Send, and let me choose the four swipe actions.
 8. Build the Swift quota companion from source. Use demo discovery to find this
    Mac's CoreBluetooth UUID, then bind real quota writes to that exact device.
 9. If I approve automatic startup, create the local app wrapper and LaunchAgent
@@ -125,8 +125,8 @@ recording test. Do not commit the recording, device identifiers, or local paths.
 ```
 
 After installation, select **Codex StopWatch Mic** in **System Settings >
-Sound > Input**. ChatGPT Desktop still receives Push to talk and Voice Chat
-actions over Bluetooth, while voice samples travel through USB.
+Sound > Input**. ChatGPT Desktop still receives Push to talk and the global
+Voice Chat shortcut over Bluetooth, while voice samples travel through USB.
 
 Both images use Bluedroid for the Codex Micro BLE transport. If macOS keeps an
 older HID descriptor after switching images, forget only the StopWatch's
@@ -145,13 +145,14 @@ Codex will handle the terminal work, but macOS may still require the user to:
    Monitoring**, then quit and reopen ChatGPT.
 5. Approve Bluetooth access for the locally built companion.
 6. Configure the actions in **ChatGPT Desktop > Settings > Codex Micro**.
+7. Configure the global shortcut in **ChatGPT Desktop > Settings > Voice**.
 
 ## Controls
 
 | StopWatch input | Reported control | Recommended Codex action |
 | --- | --- | --- |
 | Hold left physical button | Mic key `ACT10` | Push to talk |
-| Press or hold right physical button | Right Mic switch `ACT11` | Voice Chat |
+| Press right physical button | Keyboard `Control-Option-Command-V` | Global Voice Chat hotkey |
 | Tap the center quota dial | Send key `ACT12` | Send composer message |
 | Swipe up | Analog stick up | User configurable |
 | Swipe right | Analog stick right | User configurable |
@@ -161,11 +162,16 @@ Codex will handle the terminal work, but macOS may still require the user to:
 | Double-click the red power button | Travel Mode power-off | Power button or USB wakes it |
 | Hold the center dial for 6 seconds | Warned Travel Mode fallback | Power button or USB wakes it |
 
-Turn on **Use separate microphone keys** in ChatGPT Desktop so `ACT10` and
-`ACT11` can be assigned independently. Set the left switch to **Push to talk**
-and the right switch to **Voice Chat**. The firmware preserves the physical
-press duration, so the host can distinguish a tap from the Voice Chat hold
-gesture.
+Turn on **Use separate microphone keys** in ChatGPT Desktop and set the left
+switch (`ACT10`) to **Push to talk**. Under **Settings > Voice**, set **Voice
+chat hotkey** to **Control-Option-Command-V**. The right button emits that
+standard BLE keyboard shortcut, so ChatGPT can start Voice Chat while another
+desktop app is in front. ChatGPT must still be running in the background.
+
+This composite keyboard report was added after the original vendor-only HID
+descriptor. After updating from an older image, forget only this StopWatch's
+**Codex Micro** Bluetooth entry and pair it again. If macOS opens Keyboard Setup
+Assistant, it is safe to close it; this controller is not used for typing.
 
 On battery, the display dims after two minutes and enters desk sleep after five
 minutes. Dock Mode is detected from USB input power and extends those intervals
@@ -305,9 +311,10 @@ user configuration or prebuilt companion app.
 
 ### The right button changes UI but does not open Voice Chat
 
-Turn on **Use separate microphone keys** in ChatGPT Desktop, then assign the
-left switch to **Push to talk** and the right switch to **Voice Chat**. The
-right button sends `ACT11` and preserves press/release timing.
+In **ChatGPT Desktop > Settings > Voice**, set **Voice chat hotkey** to
+**Control-Option-Command-V**. If this firmware replaced an older build, forget
+and re-pair only this StopWatch's **Codex Micro** entry so macOS reloads the
+composite HID descriptor. Keep ChatGPT running in the background.
 
 ### The screen says `SYNCING MAC` or quota is stale
 

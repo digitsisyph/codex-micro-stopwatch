@@ -12,16 +12,17 @@ as an implementation reference and targets an undocumented interface.
 | Manufacturer | `Work Louder` |
 | VID / PID | `0x303A` / `0x8360` |
 | PnP source | `0x02` |
-| Usage page | Vendor Defined `0xFF00` |
-| Report ID | `6` |
-| Input / Output body | 63 bytes each |
+| Keyboard usage / report | Generic Desktop Keyboard / ID `1` |
+| Keyboard input body | 8-byte boot-keyboard shape |
+| Vendor usage / report | Vendor Defined `0xFF00` / ID `6` |
+| Vendor input / output body | 63 bytes each |
 
 These identifiers are emitted solely for interoperability. They are not owned
 or assigned to this project.
 
 ## Framing
 
-Each BLE HOGP report body is:
+Each vendor BLE HOGP report body (ID `6`) is:
 
 ```text
 [0x02][payload length 0..61][UTF-8 JSON fragment][zero padding]
@@ -55,11 +56,12 @@ StopWatch gesture recognizer locks to one direction after 52 pixels and sends:
 The firmware does not assign actions to these directions. ChatGPT Desktop owns
 the four user-configurable analog-stick mappings.
 
-The left C152 button maps to Mic switch `ACT10` and the right C152 button maps
-to Mic switch `ACT11`. Enable separate microphone keys on the host, assign the
-left switch to Push to talk, and assign the right switch to Voice Chat. Both
-physical keys preserve their press/release timing. The center touch target uses
-Send key `ACT12`.
+The left C152 button maps to Mic switch `ACT10`. Enable separate microphone
+keys on the host and assign that switch to Push to talk. The right button uses
+keyboard report `1` to press and release Control-Option-Command-V; register the
+same accelerator under ChatGPT Desktop Settings > Voice > Voice chat hotkey.
+This first-party global hotkey works while another desktop app is in front, as
+long as ChatGPT remains running. The center touch target uses Send key `ACT12`.
 
 ## Connection and power telemetry
 
@@ -92,7 +94,8 @@ configured in this release.
 ## Observed limitations
 
 - The protocol is private and may change without notice.
-- The default firmware implements BLE HOGP only. The isolated optional target
+- The default firmware implements BLE HOGP only, with a standard keyboard
+  input report alongside the vendor-defined report. The isolated optional target
   adds a standard microphone-only USB Audio Class interface; it is not part of
   the emulated Codex Micro protocol and does not expose USB HID or a speaker.
 - The optional target pins Arduino-ESP32 3.3.11 and builds its own Bluedroid

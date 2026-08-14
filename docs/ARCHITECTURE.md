@@ -14,8 +14,10 @@ account quota or reset method.
 
 ```mermaid
 flowchart TD
-    Buttons["C152 buttons\nACT10 + ACT11"] --> HID["Vendor HID report 6"]
+    Left["Left button\nACT10"] --> HID["Vendor HID report 6"]
+    Right["Right button\nControl-Option-Command-V"] --> Keyboard["Keyboard HID report 1"]
     HID <--> Desktop["ChatGPT Desktop"]
+    Keyboard --> Desktop
     Desktop --> Threads["Agent status colors"]
     Threads --> Display["466 x 466 dashboard"]
 
@@ -41,10 +43,12 @@ as a standard USB Audio Class mono input. That path is independent of Codex
 Micro compatibility: Bluetooth still carries control events, USB carries only
 microphone PCM, and no speaker interface is present.
 
-The left button uses Mic switch `ACT10` and the right button uses Mic switch
-`ACT11`. With separate microphone keys enabled in ChatGPT Desktop, the host maps
-the left switch to Push to talk and the right switch to Voice Chat. Preserving
-the physical press/release duration also preserves the host's long-hold gesture.
+The left button uses Mic switch `ACT10`; with separate microphone keys enabled
+in ChatGPT Desktop, the host maps it to Push to talk. The right button emits the
+standard keyboard accelerator Control-Option-Command-V on report `1`. Register
+that accelerator as ChatGPT Desktop's Voice chat hotkey so the app can start
+Voice Chat globally while another desktop app has focus. The app must remain
+running to own the global shortcut.
 
 ## Health model
 

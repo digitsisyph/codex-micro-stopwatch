@@ -6,6 +6,7 @@
 
 #include "HostRpcRequest.h"
 #include "QuotaPayload.h"
+#include "VoiceChatShortcut.h"
 
 #include <BLEDevice.h>
 #include <BLE2902.h>
@@ -42,8 +43,10 @@ constexpr uint16_t swapBytes(uint16_t value) {
   return static_cast<uint16_t>((value << 8) | (value >> 8));
 }
 
-// One vendor-defined input/output report. HIDAPI adds/removes Report ID 6,
-// while the BLE characteristics carry the remaining 63-byte report body.
+// Keep the vendor collection first: macOS derives PrimaryUsagePage from the
+// first top-level collection, and the Codex bridge discovers this device via
+// the vendor usage. A second standard keyboard collection carries the global
+// Voice Chat shortcut without replacing the existing control transport.
 const uint8_t kReportMap[] = {
     0x06, 0x00, 0xFF,        // Usage Page (Vendor Defined 0xFF00)
     0x09, 0x01,              // Usage (1)
@@ -58,6 +61,30 @@ const uint8_t kReportMap[] = {
     0x95, 0x3F,              // Report Count (63)
     0x09, 0x02,              // Usage (2)
     0x91, 0x02,              // Output (Data, Variable, Absolute)
+    0xC0,                    // End Collection
+    0x05, 0x01,              // Usage Page (Generic Desktop)
+    0x09, 0x06,              // Usage (Keyboard)
+    0xA1, 0x01,              // Collection (Application)
+    0x85, 0x01,              // Report ID (1)
+    0x05, 0x07,              // Usage Page (Keyboard/Keypad)
+    0x19, 0xE0,              // Usage Minimum (Left Control)
+    0x29, 0xE7,              // Usage Maximum (Right GUI)
+    0x15, 0x00,              // Logical Minimum (0)
+    0x25, 0x01,              // Logical Maximum (1)
+    0x75, 0x01,              // Report Size (1)
+    0x95, 0x08,              // Report Count (8)
+    0x81, 0x02,              // Input (Data, Variable, Absolute)
+    0x95, 0x01,              // Report Count (1)
+    0x75, 0x08,              // Report Size (8)
+    0x81, 0x01,              // Input (Constant, Array, Absolute)
+    0x95, 0x06,              // Report Count (6)
+    0x75, 0x08,              // Report Size (8)
+    0x15, 0x00,              // Logical Minimum (0)
+    0x25, 0x65,              // Logical Maximum (101)
+    0x05, 0x07,              // Usage Page (Keyboard/Keypad)
+    0x19, 0x00,              // Usage Minimum (Reserved)
+    0x29, 0x65,              // Usage Maximum (Keyboard Application)
+    0x81, 0x00,              // Input (Data, Array, Absolute)
     0xC0                     // End Collection
 };
 
@@ -84,7 +111,7 @@ class SecurityCallbacks final : public BLESecurityCallbacks {
 void clearIncompatibleBondsOnce() {
   Preferences preferences;
   if (!preferences.begin("codex-mic", false)) return;
-  constexpr uint8_t kGattRevision = 1;
+  constexpr uint8_t kGattRevision = 2;
   if (preferences.getUChar("gatt-rev", 0) >= kGattRevision) {
     preferences.end();
     return;
@@ -219,7 +246,7 @@ void CodexMicroBle::begin() {
   BLEService* deviceInfo =
       server->createService(BLEUUID(static_cast<uint16_t>(0x180A)), 8);
   hidService_ =
-      server->createService(BLEUUID(static_cast<uint16_t>(0x1812)), 20);
+      server->createService(BLEUUID(static_cast<uint16_t>(0x1812)), 26);
   BLEService* batteryService =
       server->createService(BLEUUID(static_cast<uint16_t>(0x180F)), 6);
 
@@ -253,6 +280,25 @@ void CodexMicroBle::begin() {
       BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE_NR);
   const uint8_t reportProtocol = 0x01;
   protocolMode->setValue(const_cast<uint8_t*>(&reportProtocol), 1);
+
+  keyboardInput_ = hidService_->createCharacteristic(
+      static_cast<uint16_t>(0x2A4D),
+      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+  keyboardInput_->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED |
+                                       ESP_GATT_PERM_WRITE_ENCRYPTED);
+  auto* keyboardReference =
+      new BLEDescriptor(BLEUUID(static_cast<uint16_t>(0x2908)));
+  const uint8_t keyboardReferenceValue[] = {kKeyboardReportId, 0x01};
+  keyboardReference->setValue(
+      const_cast<uint8_t*>(keyboardReferenceValue),
+      sizeof(keyboardReferenceValue));
+  keyboardReference->setAccessPermissions(ESP_GATT_PERM_READ |
+                                          ESP_GATT_PERM_WRITE);
+  keyboardInput_->addDescriptor(keyboardReference);
+  auto* keyboardCccd = new BLE2902();
+  keyboardCccd->setAccessPermissions(ESP_GATT_PERM_READ |
+                                     ESP_GATT_PERM_WRITE);
+  keyboardInput_->addDescriptor(keyboardCccd);
 
   input_ = hidService_->createCharacteristic(
       static_cast<uint16_t>(0x2A4D),
@@ -315,6 +361,7 @@ void CodexMicroBle::begin() {
   hid_->hidInfo(0x00, 0x01);
   hid_->reportMap(const_cast<uint8_t*>(kReportMap), sizeof(kReportMap));
 
+  keyboardInput_ = hid_->inputReport(kKeyboardReportId);
   input_ = hid_->inputReport(kReportId);
   BLECharacteristic* output = hid_->outputReport(kReportId);
   output->setCallbacks(new OutputCallbacks(*this));
@@ -357,8 +404,8 @@ void CodexMicroBle::begin() {
   BLEDevice::startAdvertising();
 
   Serial.printf(
-      "BLE vendor HID ready VID=%04X PID=%04X usage=FF00 report=%u\n",
-      kVendorId, kProductId, kReportId);
+      "BLE composite HID ready VID=%04X PID=%04X keyboard=%u vendor=%u\n",
+      kVendorId, kProductId, kKeyboardReportId, kReportId);
   Serial.printf("Quota GATT ready service=%s write=%s\n", kQuotaServiceUuid,
                 kQuotaWriteUuid);
 }
@@ -409,6 +456,22 @@ void CodexMicroBle::sendKey(const char* key, uint8_t action, int8_t agent) {
   serializeJson(message, json);
   sendJson(json);
   Serial.printf("HID key=%s action=%u\n", key, action);
+}
+
+void CodexMicroBle::sendVoiceChatHotkey(bool pressed) {
+  if (keyboardInput_ == nullptr || !connected()) {
+    Serial.printf("HID global_voice shortcut=%s action=%s sent=0\n",
+                  voice_chat_shortcut::kAccelerator,
+                  pressed ? "press" : "release");
+    return;
+  }
+
+  auto report = voice_chat_shortcut::report(pressed);
+  keyboardInput_->setValue(report.data(), report.size());
+  keyboardInput_->notify();
+  Serial.printf("HID global_voice shortcut=%s action=%s sent=1\n",
+                voice_chat_shortcut::kAccelerator,
+                pressed ? "press" : "release");
 }
 
 void CodexMicroBle::sendJoystick(float angle, float distance) {

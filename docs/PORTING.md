@@ -5,9 +5,11 @@
 - Use M5Stack's official PlatformIO target shape for StopWatch.
 - Require the current M5Unified/M5GFX path that includes M5StopWatch support.
 - Render to a PSRAM-backed 466 x 466 canvas.
-- Map physical-left `M5.BtnA` to Mic switch `ACT10` and physical-right
-  `M5.BtnB` to Mic switch `ACT11`, preserving press/release timing for both.
-- Retain the upstream vendor HID report ID 6 transport.
+- Map physical-left `M5.BtnA` to Mic switch `ACT10`.
+- Map physical-right `M5.BtnB` to a standard keyboard report that presses and
+  releases Control-Option-Command-V for ChatGPT's global Voice Chat hotkey.
+- Retain the upstream vendor HID report ID 6 transport alongside keyboard
+  report ID 1.
 - Add a separate private quota write service.
 - Map the center touch target to Send key `ACT12`.
 - Map full-screen swipes to the four normalized analog-stick directions.
@@ -30,12 +32,15 @@
 1. Flash and verify serial marker `CODEX_MICRO_STOPWATCH_READY`.
 2. Verify display geometry, brightness, and no circular-edge clipping.
 3. Verify BtnA/BtnB press and release in serial logs.
-4. Pair in macOS Bluetooth settings using a clean pairing record.
+4. Pair in macOS Bluetooth settings using a clean pairing record. Close
+   Keyboard Setup Assistant if it appears.
 5. Confirm ChatGPT Desktop exposes **Settings > Codex Micro**.
 6. Send `device.status` and require a valid round trip.
 7. Enable **Use separate microphone keys**.
-8. Assign the left switch to **Push to talk** and the right switch to **Voice
-   Chat**, then verify both with the Mac mic.
+8. Assign the left switch to **Push to talk**. Set **Settings > Voice > Voice
+   chat hotkey** to **Control-Option-Command-V**, then verify the right button
+   starts Voice Chat both inside ChatGPT and with another desktop app in front.
+   Confirm releasing it leaves no modifier key stuck.
 9. Verify all six Agent status colors and the focused-slot ring.
 10. Write a synthetic quota snapshot through CoreBluetooth and verify countdown.
 11. Only then connect the companion to the live App Server rate-limit feed.
@@ -55,11 +60,12 @@
     six-second center-dial fallback. Confirm a long red-button hold still enters
     the hardware recovery/download path.
 
-The full sequence above has been observed on a physical C152 for the current
-MVP, including both buttons, center Send, all four swipes, Agent status updates,
-completion chime, haptics, and a real quota/reset snapshot. Repeat the sequence
-after changes to the HID descriptor, input mapping, BLE services, or board
-dependencies.
+The original vendor-only MVP sequence was observed on a physical C152,
+including both buttons, center Send, all four swipes, Agent status updates,
+completion chime, haptics, and a real quota/reset snapshot. The composite
+keyboard report and global Voice Chat mapping require a new clean-pairing and
+cross-application physical validation. Repeat the full sequence after changes
+to the HID descriptor, input mapping, BLE services, or board dependencies.
 
 The original MVP observations above predate the new power lifecycle. Build and
 native-preview validation do not count as physical proof for steps 12-15; those

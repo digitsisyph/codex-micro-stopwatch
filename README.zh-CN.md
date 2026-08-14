@@ -68,8 +68,9 @@ folder。仓库应该放在准备与 StopWatch 配对的那台 Mac 上。
 6. 刷机后使用 `python3 scripts/serial_probe.py <准确端口> --seconds 30 --expect
    CODEX_MICRO_STOPWATCH_READY` 验证启动标记，再引导我完成 macOS 蓝牙配对。
 7. 帮我给 ChatGPT 开启 Input Monitoring，并配置 ChatGPT Desktop：开启 Use
-   separate microphone keys，左 Mic switch = Push to talk，右 Mic switch =
-   Voice Chat，中间 = Send；四个滑动方向由我选择。
+   separate microphone keys，左 Mic switch = Push to talk；在 Settings > Voice
+   中把 Voice chat hotkey 设为 Control-Option-Command-V；中间 = Send；四个滑动
+   方向由我选择。
 8. 从源码编译 Swift 额度 companion。先用 demo discovery 找出这台 Mac 看到的
    CoreBluetooth UUID，再把真实额度写入绑定到这一台设备。
 9. 如果我同意开机自动运行，只在本机生成 app wrapper 和 LaunchAgent。路径、UUID、
@@ -104,8 +105,8 @@ usb-mic PlatformIO 项目，不要增加 USB speaker/output endpoint；可以保
 ```
 
 安装后，在 **系统设置 > 声音 > 输入** 中选择 **Codex StopWatch Mic**。
-ChatGPT Desktop 的 Push to talk 和 Voice Chat 触发动作仍通过蓝牙发送，语音样本则
-通过 USB 进入 Mac。
+ChatGPT Desktop 的 Push to talk 和全局 Voice Chat 快捷键仍通过蓝牙发送，语音样本
+则通过 USB 进入 Mac。
 
 两个版本都使用 Bluedroid 承载 Codex Micro BLE。如果切换固件后 macOS 仍缓存旧的
 HID descriptor，请仅忽略属于 StopWatch 的 **Codex Micro**，然后重新配对。本项目
@@ -123,13 +124,14 @@ Codex 会完成终端工作，但 macOS 仍可能要求用户亲自：
    重新打开 ChatGPT。
 5. 允许本机生成的 companion 使用蓝牙。
 6. 在 **ChatGPT Desktop > Settings > Codex Micro** 中配置按键动作。
+7. 在 **ChatGPT Desktop > Settings > Voice** 中配置全局快捷键。
 
 ## 控制方式
 
 | StopWatch 输入 | 上报的控制 | 推荐的 Codex 动作 |
 | --- | --- | --- |
 | 按住左侧实体键 | Mic key `ACT10` | Push to talk |
-| 按下或按住右侧实体键 | 右 Mic switch `ACT11` | Voice Chat |
+| 按下右侧实体键 | 键盘 `Control-Option-Command-V` | 全局 Voice Chat 快捷键 |
 | 点击中央额度圆盘 | Send key `ACT12` | 发送输入框消息 |
 | 向上滑动 | 摇杆上 | 用户自定义 |
 | 向右滑动 | 摇杆右 | 用户自定义 |
@@ -139,10 +141,15 @@ Codex 会完成终端工作，但 macOS 仍可能要求用户亲自：
 | 快速双击红色电源键 | 旅行模式关机 | 电源键或接入 USB 后冷启动 |
 | 按住中央表盘 6 秒 | 带警告的备用旅行关机 | 电源键或接入 USB 后冷启动 |
 
-在 ChatGPT Desktop 中开启 **Use separate microphone keys**，即可分别配置
-`ACT10` 和 `ACT11`。将左侧开关设为 **Push to talk**，右侧开关设为
-**Voice Chat**。固件会保留实体键真实的按下时长，因此主机可以区分点按和
-Voice Chat 的长按手势。
+在 ChatGPT Desktop 中开启 **Use separate microphone keys**，并把左侧开关
+`ACT10` 设为 **Push to talk**。然后在 **Settings > Voice** 中把 **Voice chat
+hotkey** 设为 **Control-Option-Command-V**。右键会发送这一标准 BLE 键盘快捷键，
+因此即使当前前台是其他桌面应用，ChatGPT 也能启动 Voice Chat；但 ChatGPT 仍需在
+后台运行。
+
+这个复合键盘报告是在原有纯厂商 HID descriptor 之后新增的。从旧版固件升级后，
+需要仅忽略这只 StopWatch 对应的 **Codex Micro** 蓝牙设备，再重新配对。如果 macOS
+弹出“键盘设置助理”，可以直接关闭；这个控制器并不用于日常打字。
 
 电池供电时，屏幕会在两分钟后变暗、五分钟后进入桌面休眠；接入 USB 电源后会
 自动进入 Dock Mode，并把这两个时间延长到十分钟和三十分钟。默认无线固件会在
@@ -263,9 +270,10 @@ LaunchAgent。仓库只提供通用模板，不包含任何用户生成的配置
 
 ### 右键界面有反应，但没有进入 Voice Chat
 
-在 ChatGPT Desktop 中开启 **Use separate microphone keys**，然后把左侧开关
-设为 **Push to talk**、右侧开关设为 **Voice Chat**。本移植的右键发送
-`ACT11`，并保留按下和松开的真实时序。
+请在 **ChatGPT Desktop > Settings > Voice** 中把 **Voice chat hotkey** 设为
+**Control-Option-Command-V**。如果刚从旧固件升级，请仅忽略并重新配对这只
+StopWatch 的 **Codex Micro**，让 macOS 重新读取复合 HID descriptor；同时保持
+ChatGPT 在后台运行。
 
 ### 屏幕显示 `SYNCING MAC`，或者额度已经 stale
 

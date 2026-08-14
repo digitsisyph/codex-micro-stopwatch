@@ -70,10 +70,6 @@ constexpr uint8_t kCompletionChimeVolume = 160;
 #endif
 
 constexpr char kLeftMicSwitch[] = "ACT10";
-// Current ChatGPT Desktop can configure the two Mic switches independently.
-// Keep the right physical key on the second switch so Command Key 4 remains
-// available for its normal chat action.
-constexpr char kRightMicSwitch[] = "ACT11";
 constexpr char kSendKey[] = "ACT12";
 const char* kAgentKeys[] = {"AG00", "AG01", "AG02", "AG03", "AG04", "AG05"};
 
@@ -671,7 +667,7 @@ void releaseControlsForPowerOff() {
     leftPressed = false;
   }
   if (rightPressed) {
-    codex.sendKey(kRightMicSwitch, 0);
+    codex.sendVoiceChatHotkey(false);
     rightPressed = false;
   }
   if (activeSwipe != touch_gesture::Direction::None) {
@@ -789,6 +785,21 @@ void releaseMicSwitch(const char* key, bool& pressed) {
   if (!pressed) return;
   pressed = false;
   codex.sendKey(key, 0);
+  drawScreen();
+}
+
+void pressVoiceChatHotkey() {
+  if (rightPressed) return;
+  rightPressed = true;
+  startHaptic(kButtonHapticIntensity, kButtonHapticDurationMs);
+  codex.sendVoiceChatHotkey(true);
+  drawScreen();
+}
+
+void releaseVoiceChatHotkey() {
+  if (!rightPressed) return;
+  rightPressed = false;
+  codex.sendVoiceChatHotkey(false);
   drawScreen();
 }
 
@@ -928,12 +939,12 @@ void loop() {
     noteActivity();
     voiceTapBannerVisible = true;
     voiceTapBannerUntilMs = millis() + kVoiceTapBannerMs;
-    Serial.printf("BUTTON physical=right key=%s action=press\n", kRightMicSwitch);
-    pressMicSwitch(kRightMicSwitch, rightPressed);
+    Serial.println("BUTTON physical=right key=global_voice action=press");
+    pressVoiceChatHotkey();
   }
   if (M5.BtnB.wasReleased()) {
-    Serial.printf("BUTTON physical=right key=%s action=release\n", kRightMicSwitch);
-    releaseMicSwitch(kRightMicSwitch, rightPressed);
+    Serial.println("BUTTON physical=right key=global_voice action=release");
+    releaseVoiceChatHotkey();
   }
 
   CodexMicroState latest = codex.snapshot();
