@@ -67,8 +67,9 @@ folder。仓库应该放在准备与 StopWatch 配对的那台 Mac 上。
 5. 刷机前再次解析并报告准确的 /dev/cu.* 端口，只针对这一次设备写入征求确认。
 6. 刷机后使用 `python3 scripts/serial_probe.py <准确端口> --seconds 30 --expect
    CODEX_MICRO_STOPWATCH_READY` 验证启动标记，再引导我完成 macOS 蓝牙配对。
-7. 帮我给 ChatGPT 开启 Input Monitoring，并配置 ChatGPT Desktop：左键 = Push to
-   talk，Command Key 4 = Toggle voice chat，中间 = Send；四个滑动方向由我选择。
+7. 帮我给 ChatGPT 开启 Input Monitoring，并配置 ChatGPT Desktop：开启 Use
+   separate microphone keys，左 Mic switch = Push to talk，右 Mic switch =
+   Voice Chat，中间 = Send；四个滑动方向由我选择。
 8. 从源码编译 Swift 额度 companion。先用 demo discovery 找出这台 Mac 看到的
    CoreBluetooth UUID，再把真实额度写入绑定到这一台设备。
 9. 如果我同意开机自动运行，只在本机生成 app wrapper 和 LaunchAgent。路径、UUID、
@@ -128,7 +129,7 @@ Codex 会完成终端工作，但 macOS 仍可能要求用户亲自：
 | StopWatch 输入 | 上报的控制 | 推荐的 Codex 动作 |
 | --- | --- | --- |
 | 按住左侧实体键 | Mic key `ACT10` | Push to talk |
-| 按一下右侧实体键 | Command Key 4 `ACT09` | Toggle voice chat |
+| 按下或按住右侧实体键 | 右 Mic switch `ACT11` | Voice Chat |
 | 点击中央额度圆盘 | Send key `ACT12` | 发送输入框消息 |
 | 向上滑动 | 摇杆上 | 用户自定义 |
 | 向右滑动 | 摇杆右 | 用户自定义 |
@@ -138,9 +139,10 @@ Codex 会完成终端工作，但 macOS 仍可能要求用户亲自：
 | 快速双击红色电源键 | 旅行模式关机 | 电源键或接入 USB 后冷启动 |
 | 按住中央表盘 6 秒 | 带警告的备用旅行关机 | 电源键或接入 USB 后冷启动 |
 
-开发时使用的 ChatGPT Desktop 版本只显示一个 Mic key 设置，没有独立的
-`ACT10`/`ACT11` 配置。因此右侧实体键有意映射为可配置的 Command Key 4，
-而不是第二个 Mic switch。
+在 ChatGPT Desktop 中开启 **Use separate microphone keys**，即可分别配置
+`ACT10` 和 `ACT11`。将左侧开关设为 **Push to talk**，右侧开关设为
+**Voice Chat**。固件会保留实体键真实的按下时长，因此主机可以区分点按和
+Voice Chat 的长按手势。
 
 电池供电时，屏幕会在两分钟后变暗、五分钟后进入桌面休眠；接入 USB 电源后会
 自动进入 Dock Mode，并把这两个时间延长到十分钟和三十分钟。默认无线固件会在
@@ -261,8 +263,9 @@ LaunchAgent。仓库只提供通用模板，不包含任何用户生成的配置
 
 ### 右键界面有反应，但没有进入 Voice Chat
 
-在 ChatGPT Desktop 中把 **Command Key 4** 设置为 **Toggle voice chat**。
-本移植的右键发送 `ACT09`，不是 `ACT11`。
+在 ChatGPT Desktop 中开启 **Use separate microphone keys**，然后把左侧开关
+设为 **Push to talk**、右侧开关设为 **Voice Chat**。本移植的右键发送
+`ACT11`，并保留按下和松开的真实时序。
 
 ### 屏幕显示 `SYNCING MAC`，或者额度已经 stale
 

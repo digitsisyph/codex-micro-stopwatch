@@ -55,11 +55,11 @@ StopWatch gesture recognizer locks to one direction after 52 pixels and sends:
 The firmware does not assign actions to these directions. ChatGPT Desktop owns
 the four user-configurable analog-stick mappings.
 
-The original wide Mic key spans two switches, but the ChatGPT Desktop layout
-used for physical validation exposed one combined Mic-key assignment. This port
-therefore maps the left C152 button to Mic key `ACT10` and the right C152 button
-to configurable Command Key 4 (`ACT09`). Assign `ACT09` to Toggle voice chat on
-the host. The center touch target uses Send key `ACT12`.
+The left C152 button maps to Mic switch `ACT10` and the right C152 button maps
+to Mic switch `ACT11`. Enable separate microphone keys on the host, assign the
+left switch to Push to talk, and assign the right switch to Voice Chat. Both
+physical keys preserve their press/release timing. The center touch target uses
+Send key `ACT12`.
 
 ## Connection and power telemetry
 

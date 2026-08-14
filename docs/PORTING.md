@@ -5,8 +5,8 @@
 - Use M5Stack's official PlatformIO target shape for StopWatch.
 - Require the current M5Unified/M5GFX path that includes M5StopWatch support.
 - Render to a PSRAM-backed 466 x 466 canvas.
-- Map physical-left `M5.BtnA` to Mic key `ACT10` and physical-right `M5.BtnB`
-  to configurable Command Key 4 (`ACT09`).
+- Map physical-left `M5.BtnA` to Mic switch `ACT10` and physical-right
+  `M5.BtnB` to Mic switch `ACT11`, preserving press/release timing for both.
 - Retain the upstream vendor HID report ID 6 transport.
 - Add a separate private quota write service.
 - Map the center touch target to Send key `ACT12`.
@@ -33,9 +33,9 @@
 4. Pair in macOS Bluetooth settings using a clean pairing record.
 5. Confirm ChatGPT Desktop exposes **Settings > Codex Micro**.
 6. Send `device.status` and require a valid round trip.
-7. Set **Microphone key** to **Push to talk**.
-8. Assign Command Key 4 to **Toggle voice chat**, then verify left PTT and right
-   Voice Chat with the Mac mic.
+7. Enable **Use separate microphone keys**.
+8. Assign the left switch to **Push to talk** and the right switch to **Voice
+   Chat**, then verify both with the Mac mic.
 9. Verify all six Agent status colors and the focused-slot ring.
 10. Write a synthetic quota snapshot through CoreBluetooth and verify countdown.
 11. Only then connect the companion to the live App Server rate-limit feed.

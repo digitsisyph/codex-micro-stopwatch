@@ -82,9 +82,10 @@ autonomously, but follow these safety rules:
    `python3 scripts/serial_probe.py <the exact port> --seconds 30 --expect
    CODEX_MICRO_STOPWATCH_READY`, then guide me
    through macOS Bluetooth pairing.
-7. Help me grant ChatGPT Input Monitoring and configure ChatGPT Desktop: left
-   button = Push to talk, Command Key 4 = Toggle voice chat, center = Send, and
-   let me choose the four swipe actions.
+7. Help me grant ChatGPT Input Monitoring and configure ChatGPT Desktop: turn
+   on Use separate microphone keys, set the left Mic switch to Push to talk,
+   the right Mic switch to Voice Chat, center = Send, and let me choose the four
+   swipe actions.
 8. Build the Swift quota companion from source. Use demo discovery to find this
    Mac's CoreBluetooth UUID, then bind real quota writes to that exact device.
 9. If I approve automatic startup, create the local app wrapper and LaunchAgent
@@ -150,7 +151,7 @@ Codex will handle the terminal work, but macOS may still require the user to:
 | StopWatch input | Reported control | Recommended Codex action |
 | --- | --- | --- |
 | Hold left physical button | Mic key `ACT10` | Push to talk |
-| Press right physical button | Command Key 4 `ACT09` | Toggle voice chat |
+| Press or hold right physical button | Right Mic switch `ACT11` | Voice Chat |
 | Tap the center quota dial | Send key `ACT12` | Send composer message |
 | Swipe up | Analog stick up | User configurable |
 | Swipe right | Analog stick right | User configurable |
@@ -160,9 +161,11 @@ Codex will handle the terminal work, but macOS may still require the user to:
 | Double-click the red power button | Travel Mode power-off | Power button or USB wakes it |
 | Hold the center dial for 6 seconds | Warned Travel Mode fallback | Power button or USB wakes it |
 
-The installed ChatGPT Desktop version used during development exposed one Mic
-key rather than separate `ACT10` and `ACT11` assignments. The right button is
-therefore intentionally a configurable command key, not the second Mic switch.
+Turn on **Use separate microphone keys** in ChatGPT Desktop so `ACT10` and
+`ACT11` can be assigned independently. Set the left switch to **Push to talk**
+and the right switch to **Voice Chat**. The firmware preserves the physical
+press duration, so the host can distinguish a tap from the Voice Chat hold
+gesture.
 
 On battery, the display dims after two minutes and enters desk sleep after five
 minutes. Dock Mode is detected from USB input power and extends those intervals
@@ -302,8 +305,9 @@ user configuration or prebuilt companion app.
 
 ### The right button changes UI but does not open Voice Chat
 
-Assign **Command Key 4** to **Toggle voice chat** in ChatGPT Desktop. The right
-button sends `ACT09`; it is not `ACT11` in this port.
+Turn on **Use separate microphone keys** in ChatGPT Desktop, then assign the
+left switch to **Push to talk** and the right switch to **Voice Chat**. The
+right button sends `ACT11` and preserves press/release timing.
 
 ### The screen says `SYNCING MAC` or quota is stale
 
