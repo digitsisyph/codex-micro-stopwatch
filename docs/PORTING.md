@@ -41,12 +41,12 @@
 11. Only then connect the companion to the live App Server rate-limit feed.
 12. Verify the battery percentage, charging bolt, Dock color, and all four
     health combinations, including `CODEX LIVE` together with `SYNC STALE`.
-13. On battery, short-click the red button for desk sleep. Confirm AMOLED,
-    speaker, and motor power are off while a real Agent completion still wakes
-    the display and plays the chime. In the USB-mic image, verify that an
-    active host capture skips the chime without interrupting audio, while an
-    idle host permits the local chime and restores microphone capture. Repeat
-    at least 100 sleep/wake cycles.
+13. On battery, short-click the red button for desk sleep. Confirm the screen is
+    black while BLE remains connected, then verify touch and red-button wake
+    both restore the display. Record the higher brightness-only standby draw.
+    In the USB-mic image, verify that an active host capture skips the chime
+    without interrupting audio, while an idle host permits the local chime and
+    restores microphone capture. Repeat at least 100 sleep/wake cycles.
 14. With USB power attached, confirm Dock Mode uses the longer idle policy and
     a full battery still remains in Dock Mode even when not actively charging.
 15. Unplug USB and rapidly double-click the red power button. Confirm the

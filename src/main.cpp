@@ -49,18 +49,14 @@ constexpr uint32_t kPowerButtonDoubleClickMs = 500;
 constexpr uint8_t kActiveBrightness = 120;
 constexpr uint8_t kDimBrightness = 24;
 // M5Unified's IOExpander_Base API is zero-based: physical M5IOE1 G8 is 7,
-// while physical G5 is 4.
+// while physical G5 is 4. Physical C152 testing showed that powering the
+// AMOLED rail back up can leave the panel black while the ESP32, BLE, touch,
+// and buttons are already awake. Keep the stable desk-sleep path
+// brightness-only; the panel power helpers remain available for recovery work.
 constexpr uint8_t kIoeSharedL3bEnable = 7;
 constexpr uint8_t kIoePanelReset = 4;
-#if defined(CODEX_STOPWATCH_USB_MIC)
-// G8 powers the shared L3B rail, including the microphone path. The optional
-// USB-mic image therefore keeps G8 on and uses brightness-only desk sleep.
+constexpr bool kSleepPanelControllerInDeskSleep = false;
 constexpr bool kCutSharedRailInDeskSleep = false;
-#else
-// The default wireless image can remove the AMOLED/audio/motor L3B rail while
-// leaving the ESP32, touch controller, PM1, and BLE transport alive.
-constexpr bool kCutSharedRailInDeskSleep = true;
-#endif
 #if !defined(CODEX_STOPWATCH_USB_MIC)
 constexpr uint32_t kCompletionChimeSampleRate = 12000;
 constexpr uint32_t kCompletionChimeDurationMs = 270;
@@ -164,13 +160,10 @@ void enterDeskSleep() {
   if (speakerSuspended) M5.Speaker.end();
 #endif
   M5.Display.setBrightness(0);
-#if !defined(CODEX_STOPWATCH_USB_MIC)
-  // The USB microphone build keeps the shared AMOLED/audio rail powered and
-  // uses brightness-only desk sleep. The CO5300 Sleep Out path through the
-  // framebuffer wrapper is not reliable enough on C152 to use while docked.
-  M5.Display.sleep();
-  M5.Display.waitDisplay();
-#endif
+  if (kSleepPanelControllerInDeskSleep) {
+    M5.Display.sleep();
+    M5.Display.waitDisplay();
+  }
   if (kCutSharedRailInDeskSleep) {
     // The repository-owned M5GFX patch forwards sleep to the physical AMOLED
     // and allows a repeat controller init while preserving its framebuffer.
@@ -201,11 +194,9 @@ void wakeDeskSleep() {
     }
     displayRailOff = false;
   }
-#if !defined(CODEX_STOPWATCH_USB_MIC)
-  else {
+  else if (kSleepPanelControllerInDeskSleep) {
     M5.Display.wakeup();
   }
-#endif
   M5.Display.setRotation(0);
   M5.Display.setTextWrap(false);
   appliedBrightness = kActiveBrightness;

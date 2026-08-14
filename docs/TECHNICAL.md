@@ -76,12 +76,15 @@ every two seconds. Dock detection uses two consecutive samples with 4.0 V
 entry and 3.5 V exit thresholds, rather than charge state, because a full
 battery may stop charging while USB power remains present.
 
-On the default image, desk sleep sends CO5300 Sleep In, releases QSPI, disables
-physical M5IOE1 G8 (zero-based expander pin 7), and leaves BLE polling active.
-Wake restores G8, pulses physical G5 (zero-based pin 4), and replays the pinned
-panel initialization through the existing framebuffer. The build-time M5GFX
-patch is exact-match and idempotent. Travel Mode releases held HID controls,
-shows an offline warning, stops local feedback, and issues `M5PM1::shutdown()`.
+On both images, desk sleep sets display brightness to zero while leaving the
+CO5300 and physical M5IOE1 G8 (zero-based expander pin 7) powered, and BLE
+polling remains active. Physical C152 validation showed that this path restores
+the display on a touch or button wake; the earlier G8-off recovery could leave
+the panel black even though inputs and BLE were already awake. The build-time
+M5GFX patch remains exact-match and idempotent for recovery experiments. This
+brightness-only policy consumes more standby power. Travel Mode releases held
+HID controls, shows an offline warning, stops local feedback, and issues
+`M5PM1::shutdown()`.
 It is normally triggered by a firmware-detected red-button double-click. PM1's
 immediate hardware double-off is disabled and read back at boot so the clean
 path runs first. A six-second center-dial hold is the fallback; red-button long
