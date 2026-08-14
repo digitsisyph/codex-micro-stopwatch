@@ -166,9 +166,10 @@ therefore intentionally a configurable command key, not the second Mic switch.
 
 On battery, the display dims after two minutes and enters desk sleep after five
 minutes. Dock Mode is detected from USB input power and extends those intervals
-to ten and thirty minutes. The default wireless image turns off the shared
-AMOLED/audio/motor rail during desk sleep while keeping BLE alive; the optional
-USB-mic image keeps its audio rail on and uses brightness-only desk sleep.
+to ten and thirty minutes. Both images use brightness-only desk sleep and keep
+the shared AMOLED/audio/motor rail powered so a touch or button can restore the
+display reliably while BLE remains online. This uses more standby power than
+cutting the shared rail.
 Travel Mode is a real PM1 shutdown, so Agent alerts are missed until the power
 button or USB power starts the device again. The red-button double-click uses a
 firmware-confirmed clean shutdown instead of PM1's immediate hardware cut; a

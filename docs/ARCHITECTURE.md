@@ -63,24 +63,25 @@ promote the link to `CODEX LIVE`.
 
 ## Power lifecycle
 
-The default wireless image has four display/power states:
+Both firmware images have four display/power states:
 
 1. active;
 2. dimmed;
-3. desk sleep, with the CO5300 put to sleep and the shared AMOLED/audio/motor
-   L3B rail disabled while the ESP32 and BLE continue running;
+3. desk sleep, with display brightness set to zero while the CO5300 and shared
+   AMOLED/audio/motor L3B rail remain powered alongside the ESP32 and BLE;
 4. Travel Mode, using M5PM1 shutdown so BLE and Agent alerts stop completely.
 
 The pinned M5GFX framebuffer wrapper did not forward physical AMOLED sleep or
-repeat initialization. `scripts/patch_m5gfx_amoled_sleep.py` applies a narrow,
-checked build-time patch so the controller is put to sleep before G8 is cut and
-can replay its initialization sequence after G8/G5 power-reset recovery.
+repeat initialization. `scripts/patch_m5gfx_amoled_sleep.py` still applies a
+narrow, checked build-time patch so recovery experiments can replay the panel
+initialization sequence, but normal desk sleep does not enter that path.
 
 USB input voltage selects Dock Mode: battery policy dims/sleeps after 2/5
-minutes, while Dock Mode uses 10/30 minutes. The optional USB-mic image cannot
-remove L3B without also losing its microphone, so it keeps the rail on and uses
-brightness-only desk sleep. A short red-power-button click toggles desk sleep; a
-fast double-click runs the clean Travel shutdown path. The firmware disables
+minutes, while Dock Mode uses 10/30 minutes. Both images keep L3B powered and
+use brightness-only desk sleep. Physical C152 testing showed that cutting and
+restoring the rail could leave the display black even though BLE, touch, and
+buttons were awake. A short red-power-button click toggles desk sleep; a fast
+double-click runs the clean Travel shutdown path. The firmware disables
 PM1's immediate double-click cut so it can release HID controls and show the
 offline warning first. A six-second center-dial hold provides a slower fallback.
 The red button's hardware long-hold download path remains available for
@@ -96,5 +97,7 @@ insertion for cold wake; no IMU or scheduled RTC wake is configured.
   connected.
 - Companion stops updating; the UI marks data stale after three minutes.
 - Reset countdown reaches zero before a refreshed snapshot arrives.
+- Brightness-only desk sleep uses more standby power than cutting L3B, but
+  avoids the observed black-display wake failure.
 - A future M5GFX source change no longer matches the checked AMOLED patch; the
-  build fails instead of silently producing brightness-only sleep.
+  build fails instead of silently dropping the recovery support.
