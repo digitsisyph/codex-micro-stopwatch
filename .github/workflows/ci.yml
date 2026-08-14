@@ -45,6 +45,10 @@ jobs:
         run: |
           c++ -std=c++17 -Iinclude -I.pio/libdeps/m5stack-stopwatch/ArduinoJson/src simulator/host_rpc_request_test.cpp -o /tmp/host-rpc-request-test
           /tmp/host-rpc-request-test
+      - name: Test global Voice Chat keyboard report
+        run: |
+          c++ -std=c++17 -Iinclude simulator/voice_chat_shortcut_test.cpp -o /tmp/voice-chat-shortcut-test
+          /tmp/voice-chat-shortcut-test
 
   usb-microphone:
     name: Optional USB microphone firmware

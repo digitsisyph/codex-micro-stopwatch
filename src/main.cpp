@@ -25,7 +25,6 @@ constexpr uint32_t kQuotaStaleAfterMs = 180000;
 constexpr uint32_t kHostRpcLiveForMs = 300000;
 constexpr uint32_t kCompletionBannerMs = 5000;
 constexpr uint32_t kVoiceTapBannerMs = 900;
-constexpr uint32_t kVoiceClickPulseMs = 70;
 constexpr uint32_t kTouchKeyPulseMs = 55;
 constexpr int kSwipeThresholdPx = 52;
 constexpr uint8_t kButtonHapticIntensity = 176;
@@ -71,9 +70,6 @@ constexpr uint8_t kCompletionChimeVolume = 160;
 #endif
 
 constexpr char kLeftMicSwitch[] = "ACT10";
-// ChatGPT 26.727 exposes one combined Mic key but no independent ACT10/ACT11
-// switch setting. Use the fourth configurable Command Key for Voice Chat.
-constexpr char kVoiceChatCommandKey[] = "ACT09";
 constexpr char kSendKey[] = "ACT12";
 const char* kAgentKeys[] = {"AG00", "AG01", "AG02", "AG03", "AG04", "AG05"};
 
@@ -91,14 +87,11 @@ bool touchAgentPressed = false;
 bool touchSendPressed = false;
 bool touchTracking = false;
 bool voiceTapBannerVisible = false;
-bool voiceClickReleasePending = false;
 int8_t activeTouchAgent = -1;
 int16_t touchStartX = 0;
 int16_t touchStartY = 0;
 touch_gesture::Direction activeSwipe = touch_gesture::Direction::None;
 uint32_t voiceTapBannerUntilMs = 0;
-uint32_t voiceClickReleaseAtMs = 0;
-uint32_t rightPressedAtMs = 0;
 uint32_t touchSendStartedAtMs = 0;
 uint32_t lastPowerOverlayDrawMs = 0;
 std::array<dashboard::AgentStatus, 6> previousAgentStatuses = {};
@@ -336,24 +329,6 @@ void updateVoiceTapBanner() {
   }
   voiceTapBannerVisible = false;
   drawScreen();
-}
-
-void beginVoiceChatClick() {
-  if (voiceClickReleasePending) {
-    codex.sendKey(kVoiceChatCommandKey, 0);
-  }
-  codex.sendKey(kVoiceChatCommandKey, 1);
-  voiceClickReleasePending = true;
-  voiceClickReleaseAtMs = millis() + kVoiceClickPulseMs;
-}
-
-void updateVoiceChatClick() {
-  if (!voiceClickReleasePending ||
-      static_cast<int32_t>(millis() - voiceClickReleaseAtMs) < 0) {
-    return;
-  }
-  codex.sendKey(kVoiceChatCommandKey, 0);
-  voiceClickReleasePending = false;
 }
 
 dashboard::ThreadVisual threadVisual(const ThreadLight& light) {
@@ -691,15 +666,14 @@ void releaseControlsForPowerOff() {
     codex.sendKey(kLeftMicSwitch, 0);
     leftPressed = false;
   }
-  if (voiceClickReleasePending) {
-    codex.sendKey(kVoiceChatCommandKey, 0);
-    voiceClickReleasePending = false;
+  if (rightPressed) {
+    codex.sendVoiceChatHotkey(false);
+    rightPressed = false;
   }
   if (activeSwipe != touch_gesture::Direction::None) {
     codex.sendJoystick(touch_gesture::normalizedAngle(activeSwipe), 0.0f);
     activeSwipe = touch_gesture::Direction::None;
   }
-  rightPressed = false;
   voiceTapBannerVisible = false;
   touchTracking = false;
   clearTouchCandidate();
@@ -811,6 +785,21 @@ void releaseMicSwitch(const char* key, bool& pressed) {
   if (!pressed) return;
   pressed = false;
   codex.sendKey(key, 0);
+  drawScreen();
+}
+
+void pressVoiceChatHotkey() {
+  if (rightPressed) return;
+  rightPressed = true;
+  startHaptic(kButtonHapticIntensity, kButtonHapticDurationMs);
+  codex.sendVoiceChatHotkey(true);
+  drawScreen();
+}
+
+void releaseVoiceChatHotkey() {
+  if (!rightPressed) return;
+  rightPressed = false;
+  codex.sendVoiceChatHotkey(false);
   drawScreen();
 }
 
@@ -948,21 +937,14 @@ void loop() {
   }
   if (M5.BtnB.wasPressed()) {
     noteActivity();
-    rightPressedAtMs = millis();
-    rightPressed = true;
     voiceTapBannerVisible = true;
     voiceTapBannerUntilMs = millis() + kVoiceTapBannerMs;
-    startHaptic(kButtonHapticIntensity, kButtonHapticDurationMs);
-    drawScreen();
+    Serial.println("BUTTON physical=right key=global_voice action=press");
+    pressVoiceChatHotkey();
   }
   if (M5.BtnB.wasReleased()) {
-    const uint32_t heldMs = millis() - rightPressedAtMs;
-    rightPressed = false;
-    beginVoiceChatClick();
-    Serial.printf("BUTTON physical=right key=%s physical_hold=%lums click_pulse=%lums\n",
-                  kVoiceChatCommandKey, static_cast<unsigned long>(heldMs),
-                  static_cast<unsigned long>(kVoiceClickPulseMs));
-    drawScreen();
+    Serial.println("BUTTON physical=right key=global_voice action=release");
+    releaseVoiceChatHotkey();
   }
 
   CodexMicroState latest = codex.snapshot();
@@ -993,6 +975,5 @@ void loop() {
   updateIdleDimming();
   updateHaptic();
   updateVoiceTapBanner();
-  updateVoiceChatClick();
   delay(8);
 }
