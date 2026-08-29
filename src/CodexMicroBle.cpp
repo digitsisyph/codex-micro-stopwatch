@@ -7,6 +7,9 @@
 #include "HostRpcRequest.h"
 #include "QuotaPayload.h"
 
+// Out-of-line definition: kFirmwareVersion is odr-used by snprintf.
+constexpr char CodexMicroBle::kFirmwareVersion[];
+
 #include <BLEDevice.h>
 #include <BLE2902.h>
 #include <BLE2904.h>
@@ -17,18 +20,24 @@
 #include <M5Unified.h>
 #include <esp32-hal-tinyusb.h>
 #endif
-#if defined(CODEX_STOPWATCH_USB_MIC) && defined(CONFIG_BLUEDROID_ENABLED)
+#if defined(CONFIG_BLUEDROID_ENABLED)
 #include <Preferences.h>
 #include <esp_gap_ble_api.h>
+#include <esp_mac.h>
 #endif
 
 namespace {
 
 constexpr char kDeviceName[] = "Codex Micro";
 constexpr char kManufacturer[] = "Work Louder";
-constexpr char kFirmwareVersion[] = "0.1.0-stopwatch-port";
 constexpr char kQuotaServiceUuid[] = "7f0d4e66-2ac2-4a71-bfbe-4ef61a0e5c01";
 constexpr char kQuotaWriteUuid[] = "7f0d4e66-2ac2-4a71-bfbe-4ef61a0e5c02";
+constexpr char kCapabilitiesUuid[] = "7f0d4e66-2ac2-4a71-bfbe-4ef61a0e5c03";
+// C04 is the watch -> Mac command channel. The watch is the GATT server, so
+// per BLE convention server-to-client data uses NOTIFY on a readable
+// characteristic: TokenLink reads or subscribes, the firmware updates the
+// value and notifies. The Mac never writes this characteristic.
+constexpr char kCommandUuid[] = "7f0d4e66-2ac2-4a71-bfbe-4ef61a0e5c04";
 constexpr size_t kPayloadSize = 61;
 constexpr size_t kReportBodySize = 63;
 #if defined(CODEX_STOPWATCH_USB_MIC)
@@ -80,16 +89,26 @@ class SecurityCallbacks final : public BLESecurityCallbacks {
 #endif
 };
 
-#if defined(CODEX_STOPWATCH_USB_MIC) && defined(CONFIG_BLUEDROID_ENABLED)
-void clearIncompatibleBondsOnce() {
+#if defined(CONFIG_BLUEDROID_ENABLED)
+bool markGattMigrationPending() {
   Preferences preferences;
-  if (!preferences.begin("codex-mic", false)) return;
-  constexpr uint8_t kGattRevision = 1;
+  if (!preferences.begin("codex-ble", false)) return false;
+  // Revision 2 adds the capabilities and command characteristics. Existing
+  // encrypted bonds can leave hosts using the old attribute table forever, so
+  // remove them once on-device and let the next connection pair cleanly.
+  constexpr uint8_t kGattRevision = 2;
   if (preferences.getUChar("gatt-rev", 0) >= kGattRevision) {
     preferences.end();
-    return;
+    return false;
   }
 
+  const bool marked =
+      preferences.putUChar("gatt-rev", kGattRevision) == sizeof(uint8_t);
+  preferences.end();
+  return marked;
+}
+
+void clearIncompatibleBonds() {
   int count = esp_ble_get_bond_device_num();
   int removed = 0;
   if (count > 0) {
@@ -104,9 +123,22 @@ void clearIncompatibleBondsOnce() {
     }
     delete[] devices;
   }
-  preferences.putUChar("gatt-rev", kGattRevision);
-  preferences.end();
   Serial.printf("BLE bond migration complete removed=%d\n", removed);
+}
+
+void configureVersionedBleAddress(BLEAdvertising* advertising) {
+  esp_bd_addr_t address = {};
+  if (esp_read_mac(address, ESP_MAC_BT) != ESP_OK) {
+    Serial.println("BLE v2 identity unavailable; using public address");
+    return;
+  }
+  // A stable random-static identity makes the v2 attribute table a genuinely
+  // new peripheral to hosts that cached the v1 table by public address. Derive
+  // it locally from the chip address; never hard-code a device identifier.
+  address[0] = static_cast<uint8_t>((address[0] & 0x3F) | 0xC0);
+  address[5] ^= 0x22;
+  advertising->setDeviceAddress(address, BLE_ADDR_TYPE_RANDOM);
+  Serial.println("BLE v2 identity configured");
 }
 #endif
 
@@ -193,14 +225,19 @@ void CodexMicroBle::begin() {
     Serial.println("BLE quota write queue allocation failed");
   }
 
+#if defined(CONFIG_BLUEDROID_ENABLED)
+  // Preferences must be committed before Bluedroid starts. Opening a new NVS
+  // namespace after stack initialization is not reliable on this board.
+  const bool migrateGattBond = markGattMigrationPending();
+#endif
+
   BLEDevice::init(kDeviceName);
   BLEDevice::setSecurityCallbacks(new SecurityCallbacks());
 
-#if defined(CODEX_STOPWATCH_USB_MIC) && defined(CONFIG_BLUEDROID_ENABLED)
-  // Arduino-ESP32 3.x and 2.x persist different Bluedroid GATT metadata. Clear
-  // the old bond exactly once when installing the optional USB-mic image, so
-  // macOS negotiates the compact table below instead of retrying stale keys.
-  clearIncompatibleBondsOnce();
+#if defined(CONFIG_BLUEDROID_ENABLED)
+  // GATT v2 changes the encrypted attribute table. Clear the old bond exactly
+  // once so macOS pairs against C02/C03/C04 instead of retrying stale keys.
+  if (migrateGattBond) clearIncompatibleBonds();
 #endif
 
   auto* security = new BLESecurity();
@@ -328,7 +365,7 @@ void CodexMicroBle::begin() {
   // snapshots here; ChatGPT Desktop continues to own all control actions.
 #if defined(CODEX_STOPWATCH_USB_MIC) && defined(CONFIG_BLUEDROID_ENABLED)
   BLEService* quotaService =
-      server->createService(BLEUUID(String(kQuotaServiceUuid)), 4);
+      server->createService(BLEUUID(String(kQuotaServiceUuid)), 10);
 #else
   BLEService* quotaService = server->createService(kQuotaServiceUuid);
 #endif
@@ -340,6 +377,29 @@ void CodexMicroBle::begin() {
   // separate, fragile name-based pairing step in System Settings.
   quotaWrite->setAccessPermissions(ESP_GATT_PERM_WRITE_ENCRYPTED);
   quotaWrite->setCallbacks(new QuotaCallbacks(*this));
+
+  // C03 capabilities: TokenLink reads this after connecting to decide between
+  // the v2 payload schema and the v1 fallback. Same encrypted link as C02.
+  BLECharacteristic* capabilities = quotaService->createCharacteristic(
+      kCapabilitiesUuid, BLECharacteristic::PROPERTY_READ);
+  capabilities->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
+  char capabilitiesJson[96];
+  snprintf(capabilitiesJson, sizeof(capabilitiesJson),
+           "{\"protocol_versions\":[1,2],\"firmware\":\"%s\"}",
+           kFirmwareVersion);
+  capabilities->setValue(capabilitiesJson);
+
+  // C04 command channel, watch -> Mac. READ so the Mac can poll the last
+  // command, NOTIFY so subscribed Macs receive focus/refresh commands
+  // immediately. The firmware is the only writer of this value.
+  command_ = quotaService->createCharacteristic(
+      kCommandUuid,
+      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+  command_->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
+  auto* commandCccd = new BLE2902();
+  commandCccd->setAccessPermissions(ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE);
+  command_->addDescriptor(commandCccd);
+  command_->setValue("{}");
 #if defined(CODEX_STOPWATCH_USB_MIC) && defined(CONFIG_BLUEDROID_ENABLED)
   const bool quotaStarted = quotaService->start();
   Serial.printf("Quota GATT service started=%d\n", quotaStarted);
@@ -348,6 +408,9 @@ void CodexMicroBle::begin() {
 #endif
 
   BLEAdvertising* advertising = BLEDevice::getAdvertising();
+#if defined(CONFIG_BLUEDROID_ENABLED)
+  configureVersionedBleAddress(advertising);
+#endif
   advertising->setAppearance(GENERIC_HID);
   advertising->addServiceUUID(hidService_->getUUID());
   advertising->addServiceUUID(kQuotaServiceUuid);
@@ -359,8 +422,10 @@ void CodexMicroBle::begin() {
   Serial.printf(
       "BLE vendor HID ready VID=%04X PID=%04X usage=FF00 report=%u\n",
       kVendorId, kProductId, kReportId);
-  Serial.printf("Quota GATT ready service=%s write=%s\n", kQuotaServiceUuid,
-                kQuotaWriteUuid);
+  Serial.printf("Quota GATT ready service=%s write=%s capabilities=%s "
+                "command=%s\n",
+                kQuotaServiceUuid, kQuotaWriteUuid, kCapabilitiesUuid,
+                kCommandUuid);
 }
 
 void CodexMicroBle::poll() {
@@ -423,6 +488,24 @@ void CodexMicroBle::sendJoystick(float angle, float distance) {
   sendJson(json);
 }
 
+void CodexMicroBle::sendWatchCommand(const char* action, int8_t slot) {
+  if (command_ == nullptr || action == nullptr) return;
+
+  StaticJsonDocument<128> message;
+  message["action"] = action;
+  if (slot >= 0) {
+    message["slot"] = slot;
+  }
+  String json;
+  serializeJson(message, json);
+  // The value stays readable for pollers; subscribers get it immediately.
+  command_->setValue(json.c_str());
+  if (connected()) {
+    command_->notify();
+  }
+  Serial.printf("WATCH command=%s slot=%d\n", action, slot);
+}
+
 bool CodexMicroBle::connected() {
   if (stateMutex_ == nullptr) {
     return false;
@@ -477,6 +560,8 @@ void CodexMicroBle::applyConnectionEvent(const PendingConnectionEvent& event) {
     ++state_.connectionEpoch;
     state_.lastHostRpcAtMs = 0;
     state_.hostRpcObserved = false;
+    // A new host re-negotiates from v1 until its first v2 payload arrives.
+    state_.watchProtocol = 1;
     clearHostRpcIdentity();
   } else if (transition.becameDisconnected || hostDisconnected) {
     state_.lastHostRpcAtMs = 0;
@@ -531,6 +616,7 @@ void CodexMicroBle::reconcileConnectionSet() {
   xSemaphoreTake(stateMutex_, portMAX_DELAY);
   if (count > 0) {
     ++state_.connectionEpoch;
+    state_.watchProtocol = 1;
   }
   state_.connected = count > 0;
   state_.lastHostRpcAtMs = 0;
@@ -695,7 +781,7 @@ void CodexMicroBle::processQuotaWrite(const uint8_t* data, size_t length,
     return;
   }
 
-  DynamicJsonDocument update(768);
+  DynamicJsonDocument update(2048);
   const DeserializationError error = deserializeJson(update, data, length);
   if (error || !update.is<JsonObject>()) {
     Serial.printf("Quota update rejected: %s\n", error.c_str());
@@ -730,8 +816,30 @@ void CodexMicroBle::processQuotaWrite(const uint8_t* data, size_t length,
   }
 #endif
 
+  const JsonObjectConst updateObject = update.as<JsonObjectConst>();
+
+  // Protocol v2 payload: richer watch-face data. Falls through to the v1
+  // snapshot parser when the "v" field is absent, keeping the legacy Mac
+  // companion fully compatible.
+  if (watch_v2::isV2Payload(updateObject)) {
+    watch_v2::Payload payload;
+    if (!watch_v2::parse(updateObject, payload)) {
+      Serial.println("Quota v2 update rejected: invalid fields");
+      return;
+    }
+    xSemaphoreTake(stateMutex_, portMAX_DELAY);
+    state_.watchStore.apply(payload, millis());
+    state_.watchProtocol = 2;
+    state_.dirty = true;
+    xSemaphoreGive(stateMutex_);
+    Serial.printf(
+        "Quota v2 update provider=%s windows=%u work_items=%u\n",
+        payload.providerId, payload.windowCount, payload.workItemCount);
+    return;
+  }
+
   quota_payload::Snapshot snapshot;
-  if (!quota_payload::parse(update.as<JsonObjectConst>(), snapshot)) {
+  if (!quota_payload::parse(updateObject, snapshot)) {
     Serial.println("Quota update rejected: invalid fields");
     return;
   }

@@ -5,16 +5,21 @@
 #include <Arduino.h>
 #include <M5PM1.h>
 #include <M5Unified.h>
+#include <Preferences.h>
 
 #include <array>
 #include <cmath>
+#include <cstring>
 
 #include "CodexMicroBle.h"
 #include "CompletionBanner.h"
 #include "ConnectionHealth.h"
 #include "DashboardUi.h"
+#include "PetTheme.h"
 #include "PowerButtonGesture.h"
+#include "RaiseWake.h"
 #include "TouchGesture.h"
+#include "WatchFaceUi.h"
 #if defined(CODEX_STOPWATCH_USB_MIC)
 #include "UsbMic.h"
 #endif
@@ -48,6 +53,11 @@ constexpr uint32_t kTravelPowerOffMs = 6000;
 constexpr uint32_t kPowerButtonDoubleClickMs = 500;
 constexpr uint8_t kActiveBrightness = 120;
 constexpr uint8_t kDimBrightness = 24;
+// Protocol v2 timings.
+constexpr uint32_t kRightLongPressMs = 600;
+constexpr uint32_t kCenterVoiceHoldMs = 600;
+constexpr uint32_t kV2RedrawMs = 200;
+constexpr uint32_t kImuPollMs = 100;
 // M5Unified's IOExpander_Base API is zero-based: physical M5IOE1 G8 is 7,
 // while physical G5 is 4.
 constexpr uint8_t kIoeSharedL3bEnable = 7;
@@ -135,6 +145,23 @@ int8_t renderedBatteryPercent = -1;
 bool renderedCharging = false;
 bool renderedDocked = false;
 
+// --- Protocol v2 watch-face state -------------------------------------------
+watchface::Page currentPage = watchface::Page::Home;
+int8_t quotaSelection = 0;
+int8_t sessionSelection = 0;
+bool quotaExpanded = false;
+bool rightLongPressFired = false;
+bool centerVoiceFired = false;
+int8_t touchSessionItem = -1;
+bool touchPetPressed = false;
+watchface::Page homeTouchDestination = watchface::Page::Sessions;
+uint32_t lastV2RedrawMs = 0;
+uint32_t lastImuPollMs = 0;
+raise_wake::Detector raiseDetector;
+Preferences watchPrefs;
+watch_v2::Settings appliedSettings = {};
+uint32_t appliedSettingsVersion = 0;
+
 void drawScreen();
 void stopHaptic();
 [[noreturn]] void enterTravelPowerOff();
@@ -159,6 +186,7 @@ void setPanelReset(bool high) {
 void enterDeskSleep() {
   if (deskSleeping || leftPressed || rightPressed || touchTracking) return;
   stopHaptic();
+  raiseDetector.reset();
 #if !defined(CODEX_STOPWATCH_USB_MIC)
   speakerSuspended = M5.Speaker.isRunning();
   if (speakerSuspended) M5.Speaker.end();
@@ -430,18 +458,195 @@ dashboard::State dashboardState() {
   return ui;
 }
 
+// --- Protocol v2 watch face ---------------------------------------------------
+
+bool v2Mode() { return state.watchProtocol == 2; }
+
+watchface::SyncDot syncDot() {
+  if (!state.connected) return watchface::SyncDot::Offline;
+  const watch_model::Store& store = state.watchStore;
+  uint32_t newest = 0;
+  bool any = false;
+  for (size_t i = 0; i < store.providerCount(); ++i) {
+    const watch_model::ProviderEntry* provider = store.providerAt(i);
+    if (provider->receivedAtMs > 0 &&
+        (!any || millis() - provider->receivedAtMs < millis() - newest)) {
+      newest = provider->receivedAtMs;
+      any = true;
+    }
+  }
+  if (!any) return watchface::SyncDot::Stale;
+  return millis() - newest <= kQuotaStaleAfterMs ? watchface::SyncDot::Synced
+                                                 : watchface::SyncDot::Stale;
+}
+
+watchface::State watchfaceState() {
+  watchface::State ui;
+  ui.page = currentPage;
+  ui.nowMs = millis();
+  ui.sync = syncDot();
+  ui.bleConnected = state.connected;
+  ui.hostLive =
+      connectionHealth().link == connection_health::Link::CodexLive;
+
+  m5::rtc_time_t time;
+  if (M5.Rtc.isEnabled() && M5.Rtc.getTime(&time)) {
+    ui.timeValid = true;
+    ui.hour = time.hours;
+    ui.minute = time.minutes;
+  }
+  ui.hourFormat = appliedSettings.hourFormat;
+
+  // Keep selections inside their (possibly shrunk) item ranges.
+  const size_t providerCount = state.watchStore.providerCount();
+  const uint8_t workItemCount = state.watchStore.workItemCount();
+  if (providerCount == 0) quotaSelection = 0;
+  if (workItemCount == 0) sessionSelection = 0;
+  if (quotaSelection >= static_cast<int8_t>(providerCount)) {
+    quotaSelection = static_cast<int8_t>(providerCount) - 1;
+  }
+  if (sessionSelection >= static_cast<int8_t>(workItemCount)) {
+    sessionSelection = static_cast<int8_t>(workItemCount) - 1;
+  }
+  ui.selectedIndex = currentPage == watchface::Page::Sessions
+                         ? sessionSelection
+                         : quotaSelection;
+  ui.quotaExpanded = quotaExpanded;
+  ui.petTheme = appliedSettings.theme == watch_v2::Theme::Pet;
+
+  ui.batteryPercent = batteryPercent;
+  ui.charging = charging;
+  ui.firmwareVersion = CodexMicroBle::kFirmwareVersion;
+  ui.protocolVersion = state.watchProtocol;
+
+  if (touchSendPressed && currentPage == watchface::Page::Home) {
+    ui.transient = "SEND";
+    ui.transientColor = dashboard::kText;
+  } else if (leftPressed) {
+    ui.transient = "LISTENING";
+    ui.transientColor = dashboard::kAccent;
+  } else if (voiceTapBannerVisible) {
+    ui.transient = "VOICE CHAT";
+    ui.transientColor = dashboard::kVoice;
+  } else if (activeSwipe != touch_gesture::Direction::None) {
+    static constexpr const char* kSwipeMessages[] = {
+        "STICK / UP", "STICK / RIGHT", "STICK / DOWN", "STICK / LEFT"};
+    ui.transient = kSwipeMessages[static_cast<int>(activeSwipe)];
+    ui.transientColor = dashboard::kAccent;
+  }
+
+  ui.powerOverlay = powerOverlay;
+  if (touchPowerHoldConsumed) {
+    const uint32_t heldMs = millis() - touchSendStartedAtMs;
+    ui.powerHoldProgress = std::max(
+        0.0f, std::min(1.0f,
+            static_cast<float>(heldMs - kPowerHoldPromptMs) /
+                static_cast<float>(kTravelPowerOffMs - kPowerHoldPromptMs)));
+  }
+  return ui;
+}
+
+void loadWatchSettings() {
+  if (!watchPrefs.begin("codex-watch", true)) return;
+  appliedSettings.theme = watchPrefs.getUChar("theme", 0) == 1
+                              ? watch_v2::Theme::Pet
+                              : watch_v2::Theme::Data;
+  appliedSettings.wake = watchPrefs.getUChar("wake", 0) == 1
+                             ? watch_v2::WakeMode::Tap
+                             : watch_v2::WakeMode::Raise;
+  const uint8_t hourFormat = watchPrefs.getUChar("hourfmt", 0);
+  appliedSettings.hourFormat = hourFormat == 1   ? watch_v2::HourFormat::H12
+                               : hourFormat == 2 ? watch_v2::HourFormat::H24
+                                                 : watch_v2::HourFormat::System;
+  watchPrefs.end();
+}
+
+void persistWatchSettings() {
+  if (!watchPrefs.begin("codex-watch", false)) return;
+  watchPrefs.putUChar("theme",
+                      appliedSettings.theme == watch_v2::Theme::Pet ? 1 : 0);
+  watchPrefs.putUChar("wake",
+                      appliedSettings.wake == watch_v2::WakeMode::Tap ? 1 : 0);
+  watchPrefs.putUChar(
+      "hourfmt", appliedSettings.hourFormat == watch_v2::HourFormat::H12 ? 1
+                 : appliedSettings.hourFormat == watch_v2::HourFormat::H24 ? 2
+                                                                           : 0);
+  watchPrefs.end();
+}
+
+// The Mac owns watch settings; the firmware applies and persists whatever the
+// latest v2 payload carried.
+void applySettingsFromStore() {
+  const uint32_t version = state.watchStore.settingsVersion();
+  if (version == appliedSettingsVersion) return;
+  appliedSettingsVersion = version;
+  appliedSettings = state.watchStore.settings();
+  persistWatchSettings();
+  Serial.printf("WATCH settings theme=%d wake=%d hourfmt=%d\n",
+                static_cast<int>(appliedSettings.theme),
+                static_cast<int>(appliedSettings.wake),
+                static_cast<int>(appliedSettings.hourFormat));
+  drawScreen();
+}
+
+void focusWorkItem(int8_t index) {
+  if (index < 0 || index >= state.watchStore.workItemCount()) return;
+  const watch_v2::WorkItem& item = state.watchStore.workItems()[index];
+  // Only Codex work items can be focused in v2 (design: other sources are
+  // read-only on the watch). The Mac resolves slot -> session.
+  if (std::strcmp(item.source, "codex") != 0) {
+    Serial.printf("WATCH focus ignored source=%s slot=%u\n", item.source,
+                  item.slot);
+    return;
+  }
+  codex.sendWatchCommand("focus", static_cast<int8_t>(item.slot));
+}
+
+void pagePrimaryAction() {
+  switch (currentPage) {
+    case watchface::Page::Home:
+      currentPage = watchface::Page::Sessions;
+      quotaExpanded = false;
+      break;
+    case watchface::Page::Quota:
+      quotaExpanded = !quotaExpanded;
+      break;
+    case watchface::Page::Sessions:
+      focusWorkItem(sessionSelection);
+      break;
+    case watchface::Page::System:
+      codex.sendWatchCommand("refresh");
+      break;
+  }
+}
+
+void adjustSelection(int delta) {
+  if (currentPage == watchface::Page::Quota && !quotaExpanded) {
+    const int count = static_cast<int>(state.watchStore.providerCount());
+    if (count > 0) quotaSelection = (quotaSelection + delta + count) % count;
+  } else if (currentPage == watchface::Page::Sessions) {
+    const int count = state.watchStore.workItemCount();
+    if (count > 0) sessionSelection = (sessionSelection + delta + count) % count;
+  }
+}
+
 void drawScreen() {
   if (deskSleeping) return;
-  const dashboard::State ui = dashboardState();
-  dashboard::render(canvas, ui);
+  const dashboard::State legacyUi = dashboardState();
+  if (v2Mode()) {
+    const watchface::State ui = watchfaceState();
+    watchface::render(canvas, ui, state.watchStore);
+  } else {
+    dashboard::render(canvas, legacyUi);
+  }
   canvas.pushSprite(0, 0);
   lastDrawMs = millis();
   renderedHealthValid = true;
-  renderedLinkHealth = ui.linkHealth;
-  renderedQuotaStale = ui.quotaStale;
-  renderedBatteryPercent = ui.batteryPercent;
-  renderedCharging = ui.charging;
-  renderedDocked = ui.docked;
+  renderedLinkHealth = legacyUi.linkHealth;
+  renderedQuotaStale = legacyUi.quotaStale;
+  renderedBatteryPercent = legacyUi.batteryPercent;
+  renderedCharging = legacyUi.charging;
+  renderedDocked = legacyUi.docked;
 }
 
 int8_t agentAtPoint(int x, int y) {
@@ -475,24 +680,64 @@ void beginTouchSend() {
   touchSendPressed = true;
   touchSendStartedAtMs = millis();
   touchPowerHoldConsumed = false;
+  centerVoiceFired = false;
   drawScreen();
 }
 
 void commitTouchSend() {
   if (!touchSendPressed) return;
+  const uint32_t heldMs = millis() - touchSendStartedAtMs;
   startHaptic(kTouchHapticIntensity, kTouchHapticDurationMs);
-  codex.sendKey(kSendKey, 1);
-  delay(kTouchKeyPulseMs);
-  codex.sendKey(kSendKey, 0);
+  if (v2Mode()) {
+    // Protocol v2 has no hidden single/double/long-press shortcuts. A release
+    // activates only the visible target selected in beginTouchGesture().
+    (void)heldMs;
+    if (currentPage == watchface::Page::Home) {
+      currentPage = homeTouchDestination;
+      quotaExpanded = false;
+    } else {
+      pagePrimaryAction();
+    }
+    homeTouchDestination = watchface::Page::Sessions;
+    touchSendPressed = false;
+  } else {
+    codex.sendKey(kSendKey, 1);
+    delay(kTouchKeyPulseMs);
+    codex.sendKey(kSendKey, 0);
+    touchSendPressed = false;
+  }
+  // Stop here for a deterministic pulse; leaving it to the loop-end check
+  // stretched the buzz by however long the next full redraw took.
   stopHaptic();
-  touchSendPressed = false;
   drawScreen();
 }
 
 void clearTouchCandidate() {
   touchAgentPressed = false;
   touchSendPressed = false;
+  touchSessionItem = -1;
+  touchPetPressed = false;
+  homeTouchDestination = watchface::Page::Sessions;
   activeTouchAgent = -1;
+}
+
+void commitTouchSessionItem() {
+  const int8_t item = touchSessionItem;
+  touchSessionItem = -1;
+  if (item < 0) return;
+  sessionSelection = item;
+  startHaptic(kTouchHapticIntensity, kTouchHapticDurationMs);
+  focusWorkItem(item);
+  stopHaptic();
+  drawScreen();
+}
+
+void commitTouchPet() {
+  touchPetPressed = false;
+  startHaptic(kTouchHapticIntensity, kTouchHapticDurationMs);
+  codex.sendWatchCommand("refresh");
+  stopHaptic();
+  drawScreen();
 }
 
 void beginTouchGesture(int x, int y) {
@@ -500,6 +745,57 @@ void beginTouchGesture(int x, int y) {
   touchStartX = static_cast<int16_t>(x);
   touchStartY = static_cast<int16_t>(y);
   activeSwipe = touch_gesture::Direction::None;
+
+  if (v2Mode()) {
+    Serial.printf("TOUCH begin x=%d y=%d page=%d\n", x, y,
+                  static_cast<int>(currentPage));
+    if (currentPage == watchface::Page::Sessions) {
+      const int item = watchface::workItemAtPoint(
+          x, y, state.watchStore.workItemCount());
+      if (item >= 0) {
+        touchSessionItem = static_cast<int8_t>(item);
+        drawScreen();
+        return;
+      }
+    }
+    if (currentPage == watchface::Page::Home &&
+        appliedSettings.theme != watch_v2::Theme::Pet) {
+      if (watchface::homeSessionsAtPoint(x, y)) {
+        homeTouchDestination = watchface::Page::Sessions;
+        beginTouchSend();
+        return;
+      }
+      if (watchface::homeQuotaAtPoint(x, y)) {
+        homeTouchDestination = watchface::Page::Quota;
+        beginTouchSend();
+        return;
+      }
+    }
+    if (currentPage == watchface::Page::Quota) {
+      if (quotaExpanded) {
+        if (x >= 64 && x <= 402 && y >= 80 && y <= 430) beginTouchSend();
+        return;
+      }
+      const int provider = watchface::quotaProviderAtPoint(
+          x, y, state.watchStore.providerCount(), quotaSelection);
+      if (provider >= 0) {
+        quotaSelection = static_cast<int8_t>(provider);
+        beginTouchSend();
+      }
+      return;
+    }
+    if (currentPage == watchface::Page::System) {
+      if (watchface::systemRefreshAtPoint(x, y)) beginTouchSend();
+      return;
+    }
+    if (currentPage == watchface::Page::Home &&
+        appliedSettings.theme == watch_v2::Theme::Pet &&
+        petface::atPoint(x, y, watchface::kCenterX, watchface::kPetTop)) {
+      touchPetPressed = true;
+      return;
+    }
+    return;
+  }
 
   const int8_t agent = agentAtPoint(x, y);
   Serial.printf("TOUCH begin x=%d y=%d agent=%d send=%d\n", x, y, agent,
@@ -522,9 +818,26 @@ void updateTouchGesture(int x, int y) {
 
   clearTouchCandidate();
   activeSwipe = direction;
+  startHaptic(kSwipeHapticIntensity, kSwipeHapticDurationMs);
+  if (v2Mode()) {
+    if (direction == touch_gesture::Direction::Left) {
+      currentPage = watchface::nextPage(currentPage);
+      quotaExpanded = false;
+    }
+    if (direction == touch_gesture::Direction::Right) {
+      currentPage = watchface::previousPage(currentPage);
+      quotaExpanded = false;
+    }
+    if (direction == touch_gesture::Direction::Up) adjustSelection(-1);
+    if (direction == touch_gesture::Direction::Down) adjustSelection(1);
+    Serial.printf("SWIPE direction=%s action=watch-ui page=%d\n",
+                  touch_gesture::name(direction),
+                  static_cast<int>(currentPage));
+    drawScreen();
+    return;
+  }
   const float angle = touch_gesture::normalizedAngle(direction);
   codex.sendJoystick(angle, 1.0f);
-  startHaptic(kSwipeHapticIntensity, kSwipeHapticDurationMs);
   Serial.printf("SWIPE direction=%s angle=%.2f action=press\n",
                 touch_gesture::name(direction), angle);
   drawScreen();
@@ -533,6 +846,10 @@ void updateTouchGesture(int x, int y) {
 void finishTouchGesture() {
   if (!touchTracking) return;
   touchTracking = false;
+  if (centerVoiceFired) {
+    centerVoiceFired = false;
+    voiceTapBannerVisible = false;
+  }
 
   if (touchPowerHoldConsumed) {
     touchPowerHoldConsumed = false;
@@ -544,10 +861,12 @@ void finishTouchGesture() {
 
   if (activeSwipe != touch_gesture::Direction::None) {
     const touch_gesture::Direction direction = activeSwipe;
-    const float angle = touch_gesture::normalizedAngle(direction);
-    codex.sendJoystick(angle, 0.0f);
-    Serial.printf("SWIPE direction=%s angle=%.2f action=release\n",
-                  touch_gesture::name(direction), angle);
+    if (!v2Mode()) {
+      const float angle = touch_gesture::normalizedAngle(direction);
+      codex.sendJoystick(angle, 0.0f);
+      Serial.printf("SWIPE direction=%s angle=%.2f action=release\n",
+                    touch_gesture::name(direction), angle);
+    }
     activeSwipe = touch_gesture::Direction::None;
     clearTouchCandidate();
     drawScreen();
@@ -556,6 +875,10 @@ void finishTouchGesture() {
 
   if (touchAgentPressed) {
     commitTouchAgent();
+  } else if (touchSessionItem >= 0) {
+    commitTouchSessionItem();
+  } else if (touchPetPressed) {
+    commitTouchPet();
   } else if (touchSendPressed) {
     commitTouchSend();
   } else {
@@ -565,6 +888,9 @@ void finishTouchGesture() {
 
 void updateTouchPowerHold() {
   if (!touchTracking || activeSwipe != touch_gesture::Direction::None) return;
+  // v2 deliberately has no invisible touch-and-hold command. Travel power-off
+  // stays on the dedicated power control instead of overloading a data card.
+  if (v2Mode()) return;
   if (!touchSendPressed && !touchPowerHoldConsumed) return;
 
   const uint32_t now = millis();
@@ -814,6 +1140,40 @@ void releaseMicSwitch(const char* key, bool& pressed) {
   drawScreen();
 }
 
+// v2 right-button long press: jump straight home from any page.
+void updateRightButtonHold() {
+  if (!v2Mode() || !rightPressed || rightLongPressFired) return;
+  if (millis() - rightPressedAtMs < kRightLongPressMs) return;
+  rightLongPressFired = true;
+  currentPage = watchface::Page::Home;
+  quotaExpanded = false;
+  startHaptic(kButtonHapticIntensity, kButtonHapticDurationMs);
+  Serial.println("PAGE home (right long press)");
+  drawScreen();
+}
+
+// Desk sleep keeps the ESP32 and BLE alive, so raise-to-wake is a low-rate
+// accelerometer poll instead of a deep-sleep interrupt. The BMI270 wrist
+// gesture engine would need Bosch's 8 KB feature blob, which this port does
+// not ship; see RaiseWake.h.
+void pollRaiseWake() {
+  if (!deskSleeping || appliedSettings.wake != watch_v2::WakeMode::Raise ||
+      !M5.Imu.isEnabled()) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (now - lastImuPollMs < kImuPollMs) return;
+  lastImuPollMs = now;
+  float ax = 0.0f, ay = 0.0f, az = 0.0f;
+  if (!M5.Imu.getAccel(&ax, &ay, &az)) return;
+  if (raiseDetector.sample(ax, ay, az, now)) {
+    Serial.printf("WAKE raise ax=%.2f ay=%.2f az=%.2f\n", ax, ay, az);
+    lastActivityMs = now;
+    wakeDeskSleep();
+    startHaptic(kButtonHapticIntensity, kWakeHapticDurationMs);
+  }
+}
+
 }  // namespace
 
 void setup() {
@@ -894,6 +1254,8 @@ void setup() {
   }
   canvas.setTextWrap(false);
 
+  loadWatchSettings();
+
 #if defined(CODEX_STOPWATCH_USB_MIC)
   if (!stopwatch_usb_mic::begin()) {
     Serial.println("USB_MIC_FAILED");
@@ -950,18 +1312,32 @@ void loop() {
     noteActivity();
     rightPressedAtMs = millis();
     rightPressed = true;
-    voiceTapBannerVisible = true;
-    voiceTapBannerUntilMs = millis() + kVoiceTapBannerMs;
+    rightLongPressFired = false;
+    if (!v2Mode()) {
+      voiceTapBannerVisible = true;
+      voiceTapBannerUntilMs = millis() + kVoiceTapBannerMs;
+    }
     startHaptic(kButtonHapticIntensity, kButtonHapticDurationMs);
     drawScreen();
   }
   if (M5.BtnB.wasReleased()) {
     const uint32_t heldMs = millis() - rightPressedAtMs;
     rightPressed = false;
-    beginVoiceChatClick();
-    Serial.printf("BUTTON physical=right key=%s physical_hold=%lums click_pulse=%lums\n",
-                  kVoiceChatCommandKey, static_cast<unsigned long>(heldMs),
-                  static_cast<unsigned long>(kVoiceClickPulseMs));
+    if (v2Mode()) {
+      // v2: the right button owns navigation. Short press pages forward; a
+      // long press (fired while still held in updateRightButtonHold) went home.
+      if (!rightLongPressFired) {
+        currentPage = watchface::nextPage(currentPage);
+        quotaExpanded = false;
+        Serial.printf("PAGE next=%d\n", static_cast<int>(currentPage));
+      }
+      rightLongPressFired = false;
+    } else {
+      beginVoiceChatClick();
+      Serial.printf("BUTTON physical=right key=%s physical_hold=%lums click_pulse=%lums\n",
+                    kVoiceChatCommandKey, static_cast<unsigned long>(heldMs),
+                    static_cast<unsigned long>(kVoiceClickPulseMs));
+    }
     drawScreen();
   }
 
@@ -971,6 +1347,7 @@ void loop() {
     detectAgentTransitions(latest);
   }
   state = latest;
+  applySettingsFromStore();
   updatePowerTelemetry();
   const bool completionBannerExpired = expireCompletionBanner(millis());
 
@@ -985,6 +1362,15 @@ void loop() {
     drawScreen();
   }
 
+  // v2 pages animate (pet, breathing alerts) and show a wall clock, so they
+  // redraw on a fixed cadence instead of waiting for state changes.
+  if (!deskSleeping && v2Mode() && appliedBrightness > 0) {
+    const uint32_t cadence = currentPage == watchface::Page::Home
+                                 ? kV2RedrawMs
+                                 : 500;
+    if (millis() - lastDrawMs > cadence) drawScreen();
+  }
+
   if (appliedBrightness > 0 && state.quota.available &&
       millis() - lastDrawMs > 30000) {
     drawScreen();
@@ -994,5 +1380,7 @@ void loop() {
   updateHaptic();
   updateVoiceTapBanner();
   updateVoiceChatClick();
+  updateRightButtonHold();
+  pollRaiseWake();
   delay(8);
 }

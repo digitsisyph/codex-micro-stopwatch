@@ -45,6 +45,18 @@ jobs:
         run: |
           c++ -std=c++17 -Iinclude -I.pio/libdeps/m5stack-stopwatch/ArduinoJson/src simulator/host_rpc_request_test.cpp -o /tmp/host-rpc-request-test
           /tmp/host-rpc-request-test
+      - name: Test protocol-v2 payloads
+        run: |
+          c++ -std=c++17 -Iinclude -I.pio/libdeps/m5stack-stopwatch/ArduinoJson/src simulator/watch_protocol_v2_test.cpp -o /tmp/watch-protocol-v2-test
+          /tmp/watch-protocol-v2-test
+      - name: Test protocol-v2 watch model
+        run: |
+          c++ -std=c++17 -Iinclude -I.pio/libdeps/m5stack-stopwatch/ArduinoJson/src simulator/watch_model_test.cpp -o /tmp/watch-model-test
+          /tmp/watch-model-test
+      - name: Test raise-to-wake detector
+        run: |
+          c++ -std=c++17 -Iinclude simulator/raise_wake_test.cpp -o /tmp/raise-wake-test
+          /tmp/raise-wake-test
 
   usb-microphone:
     name: Optional USB microphone firmware

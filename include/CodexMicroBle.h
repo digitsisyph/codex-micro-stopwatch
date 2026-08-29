@@ -15,6 +15,7 @@
 #include <atomic>
 
 #include "ConnectionHealth.h"
+#include "WatchModel.h"
 
 struct ThreadLight {
   uint32_t color = 0;
@@ -38,6 +39,11 @@ struct CodexMicroState {
   uint32_t lastHostRpcAtMs = 0;
   uint32_t connectionEpoch = 0;
   bool dirty = true;
+  // Protocol level of the quota payloads seen on this connection. Starts at 1
+  // on every new connection; the first v2 payload on C02 promotes it to 2.
+  // At 1 the firmware renders the legacy six-circle dashboard unchanged.
+  uint8_t watchProtocol = 1;
+  watch_model::Store watchStore;
 };
 
 class CodexMicroBle {
@@ -45,12 +51,17 @@ class CodexMicroBle {
   static constexpr uint16_t kVendorId = 0x303A;
   static constexpr uint16_t kProductId = 0x8360;
   static constexpr uint8_t kReportId = 6;
+  static constexpr char kFirmwareVersion[] = "0.2.0-stopwatch-port";
 
   void begin();
   void poll();
   void setBattery(uint8_t percentage, bool charging);
   void sendKey(const char* key, uint8_t action, int8_t agent = -1);
   void sendJoystick(float angle, float distance);
+  // Watch -> Mac command channel (C04). The watch is the GATT server, so the
+  // BLE-idiomatic direction for server-to-client data is NOTIFY on a readable
+  // characteristic; TokenLink subscribes on the Mac side.
+  void sendWatchCommand(const char* action, int8_t slot = -1);
   bool connected();
   CodexMicroState snapshot();
 
@@ -114,6 +125,7 @@ class CodexMicroBle {
   BLEService* hidService_ = nullptr;
   BLECharacteristic* input_ = nullptr;
   BLECharacteristic* battery_ = nullptr;
+  BLECharacteristic* command_ = nullptr;
   SemaphoreHandle_t stateMutex_ = nullptr;
   QueueHandle_t outputQueue_ = nullptr;
   QueueHandle_t connectionEventQueue_ = nullptr;

@@ -10,7 +10,9 @@ Codex 额度仪表盘。
 ## 它能做什么
 
 - 显示 Agent 状态。
-- 显示本周 Codex 剩余额度和 reset 倒计时。
+- 显示所选 provider 的额度、匹配图标、进度条和 reset 倒计时。
+- 在针对圆屏设计的 Home、Quota、Sessions、System 四页中显示最新 Codex 任务、
+  完整 active 数量和最多三条可聚焦任务。
 - 显示电池、充电/Dock 状态，并区分 Codex、BLE 和额度同步是否真正健康。
 - Agent 完成时变为绿色并播放柔和提示音。
 - 左侧实体键用于按住说话（Push to talk）。
@@ -33,6 +35,8 @@ companion 通过项目自有的 BLE GATT 通道单独发送。手表不会保存
 - Swift 5.10 或更高版本（Xcode 15.3 Command Line Tools 或更新版本）和
   PlatformIO Core。缺少工具时，Codex 会先解释将要进行的安装并征得同意。
 - 支持 Codex Micro 的 ChatGPT Desktop，以及已经登录的本地 Codex 会话。
+- 使用 [TokenLink](https://github.com/phantom5125/tokenLink) 获得协议 v2 菜单栏、
+  多 provider 额度、具名任务和表盘设置体验。
 - 本地 Codex App、Codex CLI，或其他能够运行终端命令的本地 coding agent。
 
 ## 推荐安装方式：直接交给 Codex
@@ -69,8 +73,8 @@ folder。仓库应该放在准备与 StopWatch 配对的那台 Mac 上。
    CODEX_MICRO_STOPWATCH_READY` 验证启动标记，再引导我完成 macOS 蓝牙配对。
 7. 帮我给 ChatGPT 开启 Input Monitoring，并配置 ChatGPT Desktop：左键 = Push to
    talk，Command Key 4 = Toggle voice chat，中间 = Send；四个滑动方向由我选择。
-8. 从源码编译 Swift 额度 companion。先用 demo discovery 找出这台 Mac 看到的
-   CoreBluetooth UUID，再把真实额度写入绑定到这一台设备。
+8. 从源码编译 TokenLink。在 TokenLink 中扫描这台 Mac 看到的 CoreBluetooth UUID，
+   明确选择并绑定准确设备，再同步真实额度和 Codex 任务状态。
 9. 如果我同意开机自动运行，只在本机生成 app wrapper 和 LaunchAgent。路径、UUID、
    日志和生成的 app 都不能进入 Git。
 10. 分别验证两个实体键、中央 Send、四向滑动、Agent 颜色、完成提示音、振动、
@@ -125,6 +129,13 @@ Codex 会完成终端工作，但 macOS 仍可能要求用户亲自：
 
 ## 控制方式
 
+协议 v2 采用直接操作：横滑切换页面，纵滑移动 Quota / Session 的可见选项，
+点按只会触发 **Focus on Mac**、**Refresh** 等有明确标签的控件。这些表盘手势由
+固件本地处理，不在 Codex 中配置；双击和隐藏的中央长按快捷操作均已关闭。左侧
+实体键仍用于 Push to talk，右侧实体键短按前进一页、长按返回首页。
+
+下表是旧版 v1 仪表盘回退模式的映射：
+
 | StopWatch 输入 | 上报的控制 | 推荐的 Codex 动作 |
 | --- | --- | --- |
 | 按住左侧实体键 | Mic key `ACT10` | Push to talk |
@@ -157,16 +168,20 @@ C152 真机的休眠 / 唤醒与关机循环测试仍待完成；在完成验证
 
 ## 额度 companion 与隐私
 
-Codex Micro HID 接口本身不包含账户额度。Swift companion 会使用用户已有的
-本地登录状态启动 Codex App Server，读取 `account/rateLimits/read`，并且只向
+Codex Micro HID 接口本身不包含账户额度。TokenLink 会使用用户已有的本地登录状态
+启动 Codex App Server，读取 `account/rateLimits/read`，并且只向
 明确绑定的手表发送以下小型快照：
 
-- 剩余百分比；
-- reset 倒计时；
+- 所选 provider / window 标签、剩余百分比和 reset 倒计时；
+- 最多三条用户可见的 Codex 短任务标题及状态；
+- Codex active 任务总数；
+- 在 TokenLink 中选择的显示和唤醒设置。
 
-它不会向手表发送 API key、access token、账户标识、prompt、任务文本或音频。
+它不会向手表发送 API key、access token、账户标识、原始 prompt、transcript、
+回复正文或音频。短任务标题会被发送，因为它就是 Sessions UI 的可见内容。
 设备 MAC、CoreBluetooth UUID、用户名、home 路径和日志都属于本机安装数据，
-绝不能提交到仓库。更多内容见 [companion 文档](companion/README.md)和
+绝不能提交到仓库。更多内容见
+[TokenLink 仓库](https://github.com/phantom5125/tokenLink)和
 [GATT 协议](docs/COMPANION_PROTOCOL.md)。
 
 BLE 配对采用平台的 Just Works 流程，没有 passkey 身份验证。请只在可信环境中

@@ -10,7 +10,10 @@ control surface and a small Codex usage dashboard.
 ## What it does
 
 - Shows Agent status.
-- Shows weekly Codex allowance remaining and the reset countdown.
+- Shows selected-provider quota with matching icons, bars, and reset countdowns.
+- Shows the latest named Codex task, the full active-task count, and up to three
+  focusable task rows across four round-safe Home, Quota, Sessions, and System
+  pages.
 - Shows battery, charging/Dock state, and whether Codex, BLE, and quota sync
   are actually healthy.
 - Turns a completed Agent green and plays a soft completion chime.
@@ -40,6 +43,8 @@ service. The watch never stores an OpenAI token.
   approval.
 - ChatGPT Desktop with Codex Micro support and an existing signed-in Codex
   session.
+- [TokenLink](https://github.com/phantom5125/tokenLink) for the protocol-v2
+  menu-bar, multi-provider quota, named tasks, and watch settings experience.
 - The local Codex app, CLI, or another local coding agent capable of running
   shell commands.
 
@@ -85,8 +90,9 @@ autonomously, but follow these safety rules:
 7. Help me grant ChatGPT Input Monitoring and configure ChatGPT Desktop: left
    button = Push to talk, Command Key 4 = Toggle voice chat, center = Send, and
    let me choose the four swipe actions.
-8. Build the Swift quota companion from source. Use demo discovery to find this
-   Mac's CoreBluetooth UUID, then bind real quota writes to that exact device.
+8. Build TokenLink from source. In TokenLink, scan for this Mac's CoreBluetooth
+   UUID, explicitly select and bind the exact device, then sync real quota and
+   Codex task state.
 9. If I approve automatic startup, create the local app wrapper and LaunchAgent
    only on this Mac. Keep generated paths, UUIDs, logs, and app files out of Git.
 10. Verify buttons, center Send, four swipes, Agent colors, completion chime,
@@ -147,6 +153,15 @@ Codex will handle the terminal work, but macOS may still require the user to:
 
 ## Controls
 
+Protocol v2 uses direct manipulation: horizontal swipes change pages, vertical
+swipes move the visible Quota/Session selection, and taps activate only labeled
+targets such as **Focus on Mac** or **Refresh**. Those screen gestures are local
+watch UI and are not configured in Codex. Double-tap and hidden center-hold
+shortcuts are disabled. The left physical button remains Push to talk; the
+right physical button advances pages (hold it to return Home).
+
+The mappings below describe the legacy v1 dashboard fallback:
+
 | StopWatch input | Reported control | Recommended Codex action |
 | --- | --- | --- |
 | Hold left physical button | Mic key `ACT10` | Push to talk |
@@ -183,18 +198,22 @@ behavior as experimental until that checklist is completed.
 
 ## Quota companion and privacy
 
-The Codex Micro HID interface does not include account rate limits. The Swift
-companion starts a local Codex App Server using the user's existing signed-in
-context, reads `account/rateLimits/read`, and sends only this small snapshot to
-the explicitly bound watch:
+The Codex Micro HID interface does not include account rate limits. TokenLink
+starts a local Codex App Server using the user's existing signed-in context,
+reads `account/rateLimits/read`, and sends only this small snapshot to the
+explicitly bound watch:
 
-- remaining percentage;
-- reset countdown;
+- selected provider/window labels, remaining percentage, and reset countdown;
+- up to three short user-visible Codex task titles and states;
+- the aggregate number of active Codex tasks;
+- display and wake settings selected in TokenLink.
 
-It does not send an API key, access token, account identifier, prompt, task text,
-or audio to the watch. Device MAC addresses, CoreBluetooth UUIDs, usernames,
-home-directory paths, and logs are local installation data and must never be
-committed. See [the companion documentation](companion/README.md) and the
+It does not send an API key, access token, account identifier, raw prompt,
+transcript, response body, or audio to the watch. Short task titles are sent
+because they are part of the visible Sessions UI. Device MAC addresses,
+CoreBluetooth UUIDs, usernames, home-directory paths, and logs are local
+installation data and must never be committed. See the
+[TokenLink repository](https://github.com/phantom5125/tokenLink) and the
 [GATT contract](docs/COMPANION_PROTOCOL.md).
 
 BLE pairing uses the platform's Just Works flow without passkey authentication.
